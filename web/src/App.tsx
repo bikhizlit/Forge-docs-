@@ -2,20 +2,114 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent } from 'react';
 import {
   AlignLeft, ArrowDownToLine, Check, CircleHelp, FileImage, FilePlus2,
-  FileText, Layers, LoaderCircle, Minus, MoreHorizontal, ScanText, Save,
-  Settings2, Sparkles, Square, Table2, Trash2, Type, Upload, X,
+  FileText, Layers, LoaderCircle, Maximize2, Moon, Minus, MoreHorizontal,
+  Redo2, ScanText, Save, Settings2, Sparkles, Square, Sun, Table2, Trash2,
+  Type, Undo2, Upload, X, ZoomIn, ZoomOut,
 } from 'lucide-react';
 import { exportTemplate, getAnalysisJob, listTemplates, saveTemplate, startDocumentAnalysis, uploadDocument } from './lib/api';
 import { sampleInvoice } from './data/sampleInvoice';
-import type { AnalysisJob, ComponentStyle, DocumentComponent, DocumentRecord, DocumentTemplate } from './types';
+import type { AnalysisJob, ComponentStyle, DocumentComponent, DocumentRecord, DocumentTemplate, TemplateRecord } from './types';
 import './styles.css';
 
 const FALLBACK_ID = '10000000-0000-4000-8000-000000000001';
 
 type DragState = { id: string; pointerId: number; startX: number; startY: number; originX: number; originY: number };
+type DocumentPalette = {
+  id: string;
+  name: string;
+  page: string;
+  primary: string;
+  accent: string;
+  text: string;
+  muted: string;
+  border: string;
+  surface: string;
+};
+
+const DOCUMENT_PALETTES: DocumentPalette[] = [
+  { id: 'classic', name: 'Classic blue', page: '#ffffff', primary: '#172554', accent: '#2563eb', text: '#334155', muted: '#64748b', border: '#cbd5e1', surface: '#f8fafc' },
+  { id: 'ocean', name: 'Ocean', page: '#f8fcff', primary: '#123047', accent: '#0785a1', text: '#29475a', muted: '#668293', border: '#c5dce5', surface: '#eaf5f8' },
+  { id: 'forest', name: 'Forest', page: '#fbfdf9', primary: '#203b2c', accent: '#347c54', text: '#3e5547', muted: '#718476', border: '#d1dfd3', surface: '#eef5ee' },
+  { id: 'terracotta', name: 'Terracotta', page: '#fffdfb', primary: '#4b2d26', accent: '#c45d3c', text: '#57443d', muted: '#8a746b', border: '#e5d2c9', surface: '#faf0e9' },
+  { id: 'monochrome', name: 'Monochrome', page: '#ffffff', primary: '#171717', accent: '#404040', text: '#404040', muted: '#737373', border: '#d4d4d4', surface: '#f5f5f5' },
+];
 
 function cloneTemplate(source: DocumentTemplate): DocumentTemplate {
   return JSON.parse(JSON.stringify(source)) as DocumentTemplate;
+}
+
+function applyDocumentPalette(template: DocumentTemplate, palette: DocumentPalette): DocumentTemplate {
+  return {
+    ...template,
+    document: { ...template.document, background: palette.page },
+    components: template.components.map((component) => {
+      const style = { ...component.style };
+      switch (component.type) {
+        case 'text': {
+          const weight = Number.parseInt(style.fontWeight ?? '', 10);
+          const isHeading = (Number.isFinite(weight) && weight >= 600) || style.fontWeight === 'bold' || (style.fontSize ?? 0) >= 16;
+          style.color = isHeading ? palette.primary : (style.fontSize ?? 0) <= 8 ? palette.muted : palette.text;
+          break;
+        }
+        case 'line':
+          style.borderColor = palette.border;
+          break;
+        case 'rect':
+          style.background = palette.surface;
+          style.borderColor = palette.border;
+          break;
+        case 'table':
+          style.color = palette.text;
+          style.background = palette.surface;
+          style.borderColor = palette.border;
+          break;
+        case 'checkbox':
+          style.color = palette.text;
+          style.borderColor = palette.accent;
+          break;
+        case 'page_number':
+          style.color = palette.muted;
+          break;
+      }
+      return { ...component, style };
+    }),
+  };
+}
+
+function darkPreviewStyle(component: DocumentComponent): ComponentStyle {
+  const style = { ...component.style };
+  switch (component.type) {
+    case 'text': {
+      const weight = Number.parseInt(style.fontWeight ?? '', 10);
+      const isHeading = (Number.isFinite(weight) && weight >= 600) || style.fontWeight === 'bold' || (style.fontSize ?? 0) >= 16;
+      style.color = isHeading ? '#f5f6fb' : (style.fontSize ?? 0) <= 8 ? '#aab2c2' : '#d8dce6';
+      break;
+    }
+    case 'line':
+      style.borderColor = '#50596b';
+      break;
+    case 'rect':
+      style.background = '#222837';
+      style.borderColor = '#50596b';
+      break;
+    case 'table':
+      style.color = '#d8dce6';
+      style.background = '#222837';
+      style.borderColor = '#50596b';
+      break;
+    case 'checkbox':
+      style.color = '#d8dce6';
+      style.borderColor = '#aab2c2';
+      break;
+    case 'image':
+      style.background = '#222837';
+      style.borderColor = '#50596b';
+      break;
+    case 'page_number':
+      style.color = '#aab2c2';
+      break;
+  }
+  return style;
 }
 
 function formatLabel(value: string) {
@@ -24,12 +118,21 @@ function formatLabel(value: string) {
 
 function App() {
   const [template, setTemplate] = useState<DocumentTemplate>(() => cloneTemplate(sampleInvoice));
+  const [appTheme, setAppTheme] = useState<'light' | 'dark'>(() => localStorage.getItem('docuforge-app-theme') === 'dark' ? 'dark' : 'light');
+  const [selectedPalette, setSelectedPalette] = useState('');
   const [templateId, setTemplateId] = useState(FALLBACK_ID);
+  const [templates, setTemplates] = useState<TemplateRecord[]>([]);
   const [documentType, setDocumentType] = useState('invoice');
   const [selectedId, setSelectedId] = useState<string | null>('company-name');
+  const [zoom, setZoom] = useState(100);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const [connected, setConnected] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [autoSave, setAutoSave] = useState(() => localStorage.getItem('docuforge-autosave') === 'true');
+  const [autoSavePaused, setAutoSavePaused] = useState(false);
+  const [savedTemplateJSON, setSavedTemplateJSON] = useState(() => JSON.stringify(sampleInvoice));
+  const [history, setHistory] = useState<{ past: DocumentTemplate[]; future: DocumentTemplate[] }>({ past: [], future: [] });
   const [exporting, setExporting] = useState<'html' | 'pdf' | null>(null);
   const [notice, setNotice] = useState<{ kind: 'success' | 'error' | 'info'; text: string } | null>(null);
   const [uploaded, setUploaded] = useState<DocumentRecord | null>(null);
@@ -39,17 +142,30 @@ function App() {
   const canvasRef = useRef<HTMLDivElement>(null);
   const uploadRef = useRef<HTMLInputElement>(null);
   const dragRef = useRef<DragState | null>(null);
+  const dragHistoryRecordedRef = useRef(false);
+  const templateRef = useRef(template);
+  const hasUnsavedChanges = JSON.stringify(template) !== savedTemplateJSON;
+
+  useEffect(() => {
+    document.documentElement.dataset.appTheme = appTheme;
+    localStorage.setItem('docuforge-app-theme', appTheme);
+  }, [appTheme]);
+
+  useEffect(() => {
+    localStorage.setItem('docuforge-autosave', String(autoSave));
+  }, [autoSave]);
 
   useEffect(() => {
     let active = true;
     listTemplates()
       .then((items) => {
         if (!active) return;
+        setTemplates(items);
         if (items.length) {
           const first = items[0];
           setTemplateId(first.id);
           setDocumentType(first.documentType || 'custom');
-          setTemplate(cloneTemplate(first.template));
+          replaceTemplate(first.template);
           setSelectedId(first.template.components[0]?.id ?? null);
         }
         setConnected(true);
@@ -64,10 +180,13 @@ function App() {
   useEffect(() => {
     if (!analysisJob?.id) return;
     if (analysisJob.status === 'succeeded' && analysisJob.result?.template) {
-      setTemplate(cloneTemplate(analysisJob.result.template));
+      replaceTemplate(analysisJob.result.template);
       setTemplateId(analysisJob.templateId ?? FALLBACK_ID);
       setDocumentType(analysisJob.result.documentType || 'other');
       setSelectedId(analysisJob.result.template.components[0]?.id ?? null);
+      void listTemplates().then(setTemplates).catch((error: unknown) => {
+        setNotice({ kind: 'error', text: error instanceof Error ? error.message : 'Could not refresh the template library.' });
+      });
       setNotice({ kind: 'success', text: `AI generated a ${formatLabel(analysisJob.result.documentType)} template (${Math.round(analysisJob.result.confidence * 100)}% confidence). Review and correct it before use.` });
       return;
     }
@@ -83,10 +202,13 @@ function App() {
         if (cancelled) return;
         setAnalysisJob(current);
         if (current.status === 'succeeded' && current.result?.template) {
-          setTemplate(cloneTemplate(current.result.template));
+          replaceTemplate(current.result.template);
           setTemplateId(current.templateId ?? FALLBACK_ID);
           setDocumentType(current.result.documentType || 'other');
           setSelectedId(current.result.template.components[0]?.id ?? null);
+          void listTemplates().then(setTemplates).catch((error: unknown) => {
+            setNotice({ kind: 'error', text: error instanceof Error ? error.message : 'Could not refresh the template library.' });
+          });
           setNotice({
             kind: 'success',
             text: `AI generated a ${formatLabel(current.result.documentType)} template (${Math.round(current.result.confidence * 100)}% confidence). Review and correct it before use.`,
@@ -115,8 +237,76 @@ function App() {
     [template.components, selectedId],
   );
 
+  function recordHistory(snapshot: DocumentTemplate) {
+    setHistory((current) => ({
+      past: [...current.past.slice(-79), cloneTemplate(snapshot)],
+      future: [],
+    }));
+  }
+
+  function replaceTemplate(next: DocumentTemplate) {
+    const replacement = cloneTemplate(next);
+    templateRef.current = replacement;
+    setTemplate(replacement);
+    setSavedTemplateJSON(JSON.stringify(replacement));
+    setAutoSavePaused(false);
+    setHistory({ past: [], future: [] });
+  }
+
   function updateTemplate(mutator: (current: DocumentTemplate) => DocumentTemplate) {
-    setTemplate((current) => mutator(current));
+    const current = templateRef.current;
+    const next = mutator(current);
+    if (next === current) return;
+    if (!dragRef.current) recordHistory(current);
+    templateRef.current = next;
+    setTemplate(next);
+    setAutoSavePaused(false);
+  }
+
+  function undo() {
+    const previous = history.past.at(-1);
+    if (!previous) return;
+    const current = templateRef.current;
+    const restored = cloneTemplate(previous);
+    templateRef.current = restored;
+    setTemplate(restored);
+    setAutoSavePaused(false);
+    setHistory({
+      past: history.past.slice(0, -1),
+      future: [...history.future.slice(-79), cloneTemplate(current)],
+    });
+  }
+
+  function redo() {
+    const next = history.future.at(-1);
+    if (!next) return;
+    const current = templateRef.current;
+    const restored = cloneTemplate(next);
+    templateRef.current = restored;
+    setTemplate(restored);
+    setAutoSavePaused(false);
+    setHistory({
+      past: [...history.past.slice(-79), cloneTemplate(current)],
+      future: history.future.slice(0, -1),
+    });
+  }
+
+  function selectTemplate(id: string) {
+    if (id === templateId) return;
+    const record = templates.find((item) => item.id === id);
+    if (!record) return;
+    if (hasUnsavedChanges && !window.confirm('You have unsaved changes. Switch templates and discard them?')) return;
+    setTemplateId(record.id);
+    setDocumentType(record.documentType || 'custom');
+    replaceTemplate(record.template);
+    setSelectedId(record.template.components[0]?.id ?? null);
+    setSelectedPalette('');
+    setInspectorOpen(false);
+    setNotice(null);
+  }
+
+  function upsertTemplateRecord(record: TemplateRecord) {
+    setTemplates((current) => [record, ...current.filter((item) => item.id !== record.id)]);
   }
 
   function updateComponent(id: string, patch: Partial<DocumentComponent>) {
@@ -170,6 +360,8 @@ function App() {
     event.stopPropagation();
     if (!canvasRef.current) return;
     setSelectedId(component.id);
+    setInspectorOpen(true);
+    dragHistoryRecordedRef.current = false;
     dragRef.current = {
       id: component.id,
       pointerId: event.pointerId,
@@ -185,55 +377,109 @@ function App() {
     const drag = dragRef.current;
     const canvas = canvasRef.current;
     if (!drag || !canvas || drag.pointerId !== event.pointerId) return;
+    if (!dragHistoryRecordedRef.current) {
+      recordHistory(templateRef.current);
+      dragHistoryRecordedRef.current = true;
+    }
+    const currentTemplate = templateRef.current;
     const bounds = canvas.getBoundingClientRect();
-    const dx = ((event.clientX - drag.startX) / bounds.width) * template.document.width;
-    const dy = ((event.clientY - drag.startY) / bounds.height) * template.document.height;
-    const component = template.components.find((item) => item.id === drag.id);
+    const dx = ((event.clientX - drag.startX) / bounds.width) * currentTemplate.document.width;
+    const dy = ((event.clientY - drag.startY) / bounds.height) * currentTemplate.document.height;
+    const component = currentTemplate.components.find((item) => item.id === drag.id);
     if (!component) return;
     updateComponent(drag.id, {
-      x: Math.max(0, Math.min(template.document.width - component.width, Math.round((drag.originX + dx) * 10) / 10)),
-      y: Math.max(0, Math.min(template.document.height - component.height, Math.round((drag.originY + dy) * 10) / 10)),
+      x: Math.max(0, Math.min(currentTemplate.document.width - component.width, Math.round((drag.originX + dx) * 10) / 10)),
+      y: Math.max(0, Math.min(currentTemplate.document.height - component.height, Math.round((drag.originY + dy) * 10) / 10)),
     });
   }
 
   function endDrag(event: PointerEvent<HTMLDivElement>) {
-    if (dragRef.current?.pointerId === event.pointerId) dragRef.current = null;
+    if (dragRef.current?.pointerId === event.pointerId) {
+      dragRef.current = null;
+      dragHistoryRecordedRef.current = false;
+    }
   }
 
-  async function handleSave() {
+  async function handleSave(quiet = false) {
+    const snapshot = cloneTemplate(templateRef.current);
+    const snapshotJSON = JSON.stringify(snapshot);
     setSaving(true);
-    setNotice(null);
+    setAutoSavePaused(false);
+    if (!quiet) setNotice(null);
     try {
-      const record = await saveTemplate(templateId, template, documentType);
+      const record = await saveTemplate(templateId, snapshot, documentType);
       setTemplateId(record.id);
       setDocumentType(record.documentType || documentType);
+      setSavedTemplateJSON(snapshotJSON);
+      upsertTemplateRecord(record);
       setConnected(true);
-      setNotice({ kind: 'success', text: `Saved version ${record.version}.` });
+      if (!quiet) setNotice({ kind: 'success', text: `Saved version ${record.version}.` });
     } catch (error) {
+      setAutoSavePaused(true);
       setNotice({ kind: 'error', text: error instanceof Error ? error.message : 'Could not save template.' });
     } finally { setSaving(false); }
   }
 
   async function handleExport(format: 'html' | 'pdf') {
+    const snapshot = cloneTemplate(templateRef.current);
+    const snapshotJSON = JSON.stringify(snapshot);
+    let templateSaved = false;
     setExporting(format);
+    setSaving(true);
+    setAutoSavePaused(false);
     setNotice(null);
     try {
-      const saved = await saveTemplate(templateId, template, documentType);
+      const saved = await saveTemplate(templateId, snapshot, documentType);
+      templateSaved = true;
       setTemplateId(saved.id);
       setDocumentType(saved.documentType || documentType);
+      setSavedTemplateJSON(snapshotJSON);
+      upsertTemplateRecord(saved);
       setConnected(true);
       const blob = await exportTemplate(saved.id, format);
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       anchor.href = url;
-      anchor.download = `${template.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.${format}`;
+      anchor.download = `${snapshot.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.${format}`;
       anchor.click();
       URL.revokeObjectURL(url);
       setNotice({ kind: 'success', text: `${format.toUpperCase()} export is ready.` });
     } catch (error) {
+      if (!templateSaved) setAutoSavePaused(true);
       setNotice({ kind: 'error', text: error instanceof Error ? error.message : 'Export failed.' });
-    } finally { setExporting(null); }
+    } finally {
+      setSaving(false);
+      setExporting(null);
+    }
   }
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (!(event.metaKey || event.ctrlKey)) return;
+      const key = event.key.toLowerCase();
+      const target = event.target;
+      const editingText = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || (target instanceof HTMLElement && target.isContentEditable);
+      if (key === 'z' && !editingText) {
+        event.preventDefault();
+        if (event.shiftKey) redo();
+        else undo();
+      } else if (key === 'y' && !editingText) {
+        event.preventDefault();
+        redo();
+      } else if (key === 's') {
+        event.preventDefault();
+        if (hasUnsavedChanges && !saving && !loading) void handleSave();
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [history, hasUnsavedChanges, saving, loading, templateId, documentType]);
+
+  useEffect(() => {
+    if (!autoSave || !connected || !hasUnsavedChanges || autoSavePaused || saving || loading) return;
+    const timer = window.setTimeout(() => { void handleSave(true); }, 900);
+    return () => window.clearTimeout(timer);
+  }, [autoSave, connected, hasUnsavedChanges, autoSavePaused, saving, loading, template, templateId, documentType]);
 
   async function handleUpload(file?: File) {
     if (!file) return;
@@ -278,7 +524,7 @@ function App() {
   }
 
   function visualStyle(component: DocumentComponent): CSSProperties {
-    const style = component.style ?? {};
+    const style = appTheme === 'dark' ? darkPreviewStyle(component) : component.style ?? {};
     return {
       width: '100%', height: '100%', color: style.color, background: style.background,
       fontSize: style.fontSize ? `${style.fontSize * 0.168}cqw` : undefined,
@@ -315,15 +561,22 @@ function App() {
         <div className="topbar-divider" />
         <div className="document-title-group">
           <input className="document-name-input" value={template.name} onChange={(event) => updateTemplate((current) => ({ ...current, name: event.target.value }))} aria-label="Template name" />
-          <span className="saved-state"><span className={`status-dot ${connected ? 'online' : ''}`} />{connected ? 'Workspace connected' : 'Local preview'}</span>
+          <span className="saved-state"><span className={`status-dot ${connected ? 'online' : ''} ${hasUnsavedChanges ? 'dirty' : ''}`} />{saving ? 'Saving…' : autoSave && autoSavePaused ? 'Autosave paused · edit or save to retry' : connected ? hasUnsavedChanges ? 'Unsaved changes' : 'All changes saved' : hasUnsavedChanges ? 'Local preview · unsaved' : 'Local preview'}</span>
         </div>
         <div className="topbar-actions">
+          <button className="icon-button theme-toggle" onClick={() => setAppTheme((current) => current === 'light' ? 'dark' : 'light')} aria-label={`Switch to ${appTheme === 'light' ? 'dark' : 'light'} mode`} title={`Switch to ${appTheme === 'light' ? 'dark' : 'light'} mode`}>
+            {appTheme === 'light' ? <Moon size={16} /> : <Sun size={16} />}
+          </button>
+          <label className="autosave-control" title={connected ? 'Save changes automatically after a short pause' : 'Connect to the API to use autosave'}>
+            <input type="checkbox" aria-label="Enable autosave" checked={autoSave} disabled={!connected || loading} onChange={(event) => setAutoSave(event.target.checked)} />
+            <span>Autosave</span>
+          </label>
           <button className="button button-quiet upload-action" onClick={() => uploadRef.current?.click()} disabled={uploading}><Upload size={15} />{uploading ? 'Uploading…' : 'Upload scan'}</button>
           <input ref={uploadRef} type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" hidden onChange={(event) => void handleUpload(event.target.files?.[0])} />
           <div className="top-action-separator" />
-          <button className="button button-outline" onClick={() => void handleExport('html')} disabled={exporting !== null}><ArrowDownToLine size={15} /> HTML</button>
-          <button className="button button-outline" onClick={() => void handleExport('pdf')} disabled={exporting !== null}><FileText size={15} />{exporting === 'pdf' ? 'Preparing…' : 'PDF'}</button>
-          <button className="button button-primary" onClick={() => void handleSave()} disabled={saving || loading}><Save size={15} />{saving ? 'Saving…' : 'Save template'}</button>
+          <button className="button button-outline" onClick={() => void handleExport('html')} disabled={saving || exporting !== null}><ArrowDownToLine size={15} /> HTML</button>
+          <button className="button button-outline" onClick={() => void handleExport('pdf')} disabled={saving || exporting !== null}><FileText size={15} />{exporting === 'pdf' ? 'Preparing…' : 'PDF'}</button>
+          <button className="button button-primary" onClick={() => void handleSave()} disabled={saving || loading || !hasUnsavedChanges}><Save size={15} /><span className="save-button-label">{saving ? 'Saving…' : hasUnsavedChanges ? 'Save changes' : 'Saved'}</span></button>
         </div>
       </header>
 
@@ -345,7 +598,7 @@ function App() {
             <div className="section-heading"><span className="section-label">LAYERS</span><span className="layer-count">{template.components.length}</span></div>
             <div className="layer-list">
               {[...template.components].reverse().map((component) => (
-                <button key={component.id} className={`layer-item ${selectedId === component.id ? 'active' : ''}`} onClick={() => setSelectedId(component.id)}>
+                <button key={component.id} className={`layer-item ${selectedId === component.id ? 'active' : ''}`} onClick={() => { setSelectedId(component.id); setInspectorOpen(true); }}>
                   <span className="layer-icon">{component.type === 'text' ? <Type size={14} /> : component.type === 'table' ? <Table2 size={14} /> : component.type === 'line' ? <Minus size={14} /> : component.type === 'rect' ? <Square size={14} /> : component.type === 'image' ? <FileImage size={14} /> : <Check size={14} />}</span>
                   <span className="layer-name">{component.name || component.text || formatLabel(component.type)}</span>
                   <span className="layer-kind">{component.type}</span>
@@ -361,8 +614,26 @@ function App() {
 
         <main className="canvas-workspace">
           <div className="canvas-toolbar">
-            <div className="breadcrumb"><span>Templates</span><span className="breadcrumb-slash">/</span><strong>{template.name}</strong></div>
-            <div className="canvas-tools"><span className="page-size-tag">A4 · 210 × 297 mm</span><span className="toolbar-divider" /><button className="icon-button" title="Layers"><Layers size={16} /></button><button className="icon-button" title="Document settings"><Settings2 size={16} /></button></div>
+            <div className="breadcrumb">
+              <select className="template-switcher" aria-label="Template library" value={templateId} onChange={(event) => selectTemplate(event.target.value)} disabled={loading || saving}>
+                {templates.length ? templates.map((item) => <option key={item.id} value={item.id}>{item.name}</option>) : <option value={templateId}>Local preview</option>}
+              </select>
+              <span className="breadcrumb-slash">/</span><strong>{template.name}</strong>
+            </div>
+            <div className="canvas-tools">
+              <label className="theme-picker-label" htmlFor="document-palette">Theme</label>
+              <select id="document-palette" className="theme-picker" value={selectedPalette} onChange={(event) => {
+                const palette = DOCUMENT_PALETTES.find((item) => item.id === event.target.value);
+                if (!palette) return;
+                updateTemplate((current) => applyDocumentPalette(current, palette));
+                setSelectedPalette(palette.id);
+                setNotice({ kind: 'success', text: `${palette.name} palette applied. Save the template to keep these colors.` });
+              }}>
+                <option value="">Choose palette…</option>
+                {DOCUMENT_PALETTES.map((palette) => <option key={palette.id} value={palette.id}>{palette.name}</option>)}
+              </select>
+              <span className="page-size-tag">A4 · 210 × 297 mm</span><span className="toolbar-divider" /><button className="icon-button layers-toggle" title="Layers"><Layers size={16} /></button><button className="icon-button properties-toggle" title="Properties" aria-label="Open properties" aria-expanded={inspectorOpen} onClick={() => setInspectorOpen((current) => !current)}><Settings2 size={16} /></button>
+            </div>
           </div>
           {notice && <div className={`notice notice-${notice.kind}`}><span>{notice.text}</span><button onClick={() => setNotice(null)} aria-label="Dismiss"><X size={14} /></button></div>}
           {uploaded && <div className="uploaded-strip uploaded-strip-analysis">
@@ -378,12 +649,23 @@ function App() {
             {analysisJob.result?.findings?.map((finding, index) => <span key={`${finding.code}-${index}`}>{finding.message}</span>)}
           </div>}
           <div className="canvas-scroll-area">
-            <div className="canvas-context-label"><span>PAGE 1 OF 1</span><span>100%</span></div>
-            <div className="page-frame">
+            <div className="canvas-context-label">
+              <span>PAGE 1 OF 1</span>
+              <div className="canvas-view-controls">
+                <button className="icon-button" aria-label="Undo (⌘/Ctrl+Z)" title="Undo (⌘/Ctrl+Z)" onClick={undo} disabled={!history.past.length}><Undo2 size={17} /></button>
+                <button className="icon-button" aria-label="Redo (⌘/Ctrl+Shift+Z)" title="Redo (⌘/Ctrl+Shift+Z)" onClick={redo} disabled={!history.future.length}><Redo2 size={17} /></button>
+                <span className="view-control-divider" />
+                <button className="icon-button" aria-label="Zoom out" title="Zoom out" onClick={() => setZoom((current) => Math.max(50, current - 10))} disabled={zoom <= 50}><ZoomOut size={17} /></button>
+                <span className="zoom-value">{zoom}%</span>
+                <button className="icon-button" aria-label="Zoom in" title="Zoom in" onClick={() => setZoom((current) => Math.min(150, current + 10))} disabled={zoom >= 150}><ZoomIn size={17} /></button>
+                <button className="fit-page-button" onClick={() => setZoom(100)} title="Fit page to canvas"><Maximize2 size={14} /><span>Fit</span></button>
+              </div>
+            </div>
+            <div className="page-frame" style={zoom === 100 ? undefined : { width: zoom < 100 ? `${zoom}%` : `${8.2 * zoom}px`, maxWidth: 'none' }}>
               <div
                 ref={canvasRef}
                 className="document-canvas"
-                style={{ background: template.document.background || '#fff', aspectRatio: `${template.document.width} / ${template.document.height}` }}
+                style={{ background: appTheme === 'dark' ? '#171b26' : template.document.background || '#fff', aspectRatio: `${template.document.width} / ${template.document.height}` }}
                 onPointerMove={moveDrag}
                 onPointerUp={endDrag}
                 onPointerCancel={endDrag}
@@ -395,7 +677,7 @@ function App() {
                     className={`component-hitbox ${selectedId === component.id ? 'selected' : ''} ${component.type === 'line' ? 'hitbox-line' : ''}`}
                     style={componentStyle(component)}
                     onPointerDown={(event) => startDrag(event, component)}
-                    onClick={(event) => { event.stopPropagation(); setSelectedId(component.id); }}
+                    onClick={(event) => { event.stopPropagation(); setSelectedId(component.id); setInspectorOpen(true); }}
                     title={component.name || component.type}
                   >
                     {renderComponent(component)}
@@ -407,8 +689,9 @@ function App() {
           </div>
         </main>
 
-        <aside className="right-panel">
-          <div className="right-panel-header"><div><span className="panel-eyebrow">PROPERTIES</span><h2>{selected ? (selected.name || formatLabel(selected.type)) : 'Document settings'}</h2></div><button className="icon-button" title="More properties"><MoreHorizontal size={17} /></button></div>
+        {inspectorOpen && <button className="inspector-backdrop" aria-label="Close properties panel" onClick={() => setInspectorOpen(false)} />}
+        <aside className={`right-panel ${inspectorOpen ? 'open' : ''}`}>
+          <div className="right-panel-header"><div><span className="panel-eyebrow">PROPERTIES</span><h2>{selected ? (selected.name || formatLabel(selected.type)) : 'Document settings'}</h2></div><button className="icon-button inspector-close" title="Close properties" aria-label="Close properties" onClick={() => setInspectorOpen(false)}><X size={17} /></button></div>
           {selected ? (
             <div className="inspector-content">
               <div className="inspector-section">

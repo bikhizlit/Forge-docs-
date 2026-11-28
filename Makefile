@@ -10,7 +10,7 @@ build:
 	go build ./cmd/server
 
 run:
-	go run ./cmd/server
+	@set -a; if [ -f .env ]; then . ./.env; fi; set +a; go run ./cmd/server
 
 web:
 	cd web && npm run dev
