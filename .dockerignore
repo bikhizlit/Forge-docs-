@@ -1,0 +1,10 @@
+.git
+.env
+web/node_modules
+web/dist
+uploads/*
+!uploads/.gitkeep
+*.zip
+
+docker-compose.yml
+.env.example

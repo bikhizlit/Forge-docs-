@@ -1,0 +1,14 @@
+.env
+/uploads/*
+!/uploads/.gitkeep
+/web/node_modules/
+/web/dist/
+*.log
+.DS_Store
+/server
+/docuforge-api
+
+docker-compose.yml
+
+.env.example
+.env

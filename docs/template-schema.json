@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docuforge.local/schema/template-v1.json",
+  "title": "DocuForge Document Template",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "name", "document", "components"],
+  "properties": {
+    "version": { "const": 1 },
+    "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "description": { "type": "string", "maxLength": 2000 },
+    "document": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["width", "height", "unit", "orientation", "background"],
+      "properties": {
+        "width": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000 },
+        "height": { "type": "number", "exclusiveMinimum": 0, "maximum": 2000 },
+        "unit": { "const": "mm" },
+        "orientation": { "enum": ["portrait", "landscape"] },
+        "background": { "$ref": "#/$defs/color" }
+      }
+    },
+    "components": { "type": "array", "maxItems": 500, "items": { "$ref": "#/$defs/component" } },
+    "variables": { "type": "object" }
+  },
+  "$defs": {
+    "color": { "type": "string", "pattern": "^(#([0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})|transparent|white|black)$" },
+    "component": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "x", "y", "width", "height"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$" },
+        "type": { "enum": ["text", "image", "rect", "line", "table", "checkbox", "page_number"] },
+        "name": { "type": "string", "maxLength": 120 },
+        "x": { "type": "number", "minimum": 0 },
+        "y": { "type": "number", "minimum": 0 },
+        "width": { "type": "number", "minimum": 0 },
+        "height": { "type": "number", "minimum": 0 },
+        "text": { "type": "string", "maxLength": 20000 },
+        "binding": { "type": "string", "maxLength": 200 },
+        "src": { "type": "string", "maxLength": 4000 },
+        "columns": { "type": "array", "maxItems": 30, "items": { "type": "string", "maxLength": 200 } },
+        "rows": { "type": "array", "maxItems": 500, "items": { "type": "array", "items": { "type": "string", "maxLength": 2000 } } },
+        "checked": { "type": "boolean" },
+        "style": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "fontFamily": { "type": "string", "maxLength": 100 },
+            "fontSize": { "type": "number", "minimum": 0, "maximum": 200 },
+            "fontWeight": { "enum": ["normal", "bold", "400", "500", "600", "700", "800", "900"] },
+            "color": { "$ref": "#/$defs/color" },
+            "background": { "$ref": "#/$defs/color" },
+            "textAlign": { "enum": ["left", "center", "right"] },
+            "borderColor": { "$ref": "#/$defs/color" },
+            "borderWidth": { "type": "number", "minimum": 0, "maximum": 20 },
+            "padding": { "type": "number", "minimum": 0, "maximum": 50 },
+            "lineHeight": { "type": "number", "minimum": 0, "maximum": 5 },
+            "borderRadius": { "type": "number", "minimum": 0, "maximum": 100 }
+          }
+        }
+      }
+    }
+  }
+}
